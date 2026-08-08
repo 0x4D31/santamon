@@ -114,6 +114,7 @@ Environment variables:
 - Response: `{"status": "received", "signal_id": "<id>"}`
 
 **GET /signals** - List and filter signals
+- Authentication: `X-API-Key` header (required)
 - Query parameters:
   - `severity`: Filter by severity (critical, high, medium, low, info)
   - `status`: Filter by status (open, acknowledged, resolved, or 'all'; default: 'open')
@@ -123,6 +124,7 @@ Environment variables:
 - Response: `{"count": N, "signals": [...]}`
 
 **PATCH /signals/{signal_id}/status** - Update signal status
+- Authentication: `X-API-Key` header (required)
 - Body: `{"status": "open" | "acknowledged" | "resolved"}`
 - Response: `{"signal_id": "<id>", "status": "<status>"}`
 
@@ -143,6 +145,7 @@ Environment variables:
 - Response: `{"status": "ok", "agent_id": "<id>"}`
 
 **GET /agents** - List agents with latest heartbeats
+- Authentication: `X-API-Key` header (required)
 - Query parameters:
   - `since`: ISO timestamp to filter after (default: last 10 minutes)
   - `limit`: Maximum results (default: 200, max: 2000)
@@ -151,13 +154,17 @@ Environment variables:
 ### Monitoring
 
 **GET /stats** - Get signal statistics
+- Authentication: `X-API-Key` header (required)
 - Response: Counts by severity, host, and rule
 
 **GET /health** - Health check endpoint
+- No authentication, so monitoring can poll it
 - Response: `{"status": "healthy", "timestamp": "<iso>"}`
 
 **GET /ui** - Web interface (if static/ directory exists)
 - Interactive signal management and agent monitoring dashboard
+- Prompts for the API key on first load and keeps it in `sessionStorage`
+  for the lifetime of the tab
 
 **GET /** - API information and available endpoints
 
@@ -170,6 +177,9 @@ Once running, visit:
 ## Security
 
 - API key authentication with constant-time comparison (prevents timing attacks)
+  on every endpoint that reads or mutates signal data. `/health` is deliberately
+  public; the static assets under `/ui` are not sensitive on their own, and the
+  data they render is gated by the API.
 - Minimum API key length: 16 characters
 - Context size limit: 100KB per signal
 - Connection timeout: 5 seconds
