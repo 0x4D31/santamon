@@ -9,7 +9,7 @@ Run:
     uvicorn backend:app --host 0.0.0.0 --port 8443
 """
 
-from fastapi import FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from contextlib import asynccontextmanager
@@ -113,6 +113,17 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Santamon Backend", version="v0.1", lifespan=lifespan)
 
+
+async def require_api_key(x_api_key: str = Header(None, alias="X-API-Key")):
+    """
+    Authenticate a request via the X-API-Key header.
+
+    Applied to every endpoint that reads or mutates signal data. Uses a
+    constant-time comparison to avoid leaking the key through timing.
+    """
+    if not x_api_key or not secrets.compare_digest(x_api_key, API_KEY):
+        raise HTTPException(status_code=401, detail="Invalid API key")
+
 # Serve the web UI when the static assets are available
 STATIC_DIR = BASE_DIR / "static"
 if STATIC_DIR.exists():
@@ -165,20 +176,13 @@ class Heartbeat(BaseModel):
     uptime_seconds: Optional[float] = None
 
 
-@app.post("/agents/heartbeat")
-async def heartbeat(
-    hb: Heartbeat,
-    x_api_key: str = Header(None, alias="X-API-Key")
-):
+@app.post("/agents/heartbeat", dependencies=[Depends(require_api_key)])
+async def heartbeat(hb: Heartbeat):
     """
     Receive agent heartbeat for health monitoring
 
     Authentication via X-API-Key header
     """
-    # Use constant-time comparison to prevent timing attacks
-    if not x_api_key or not secrets.compare_digest(x_api_key, API_KEY):
-        raise HTTPException(status_code=401, detail="Invalid API key")
-
     conn = sqlite3.connect(DB_PATH, timeout=5.0)
     try:
         conn.execute(
@@ -218,7 +222,7 @@ class StatusUpdate(BaseModel):
         return v
 
 
-@app.patch("/signals/{signal_id}/status")
+@app.patch("/signals/{signal_id}/status", dependencies=[Depends(require_api_key)])
 async def update_signal_status(signal_id: str, update: StatusUpdate):
     """Update status of a signal (open, acknowledged, resolved)."""
     conn = sqlite3.connect(DB_PATH, timeout=5.0)
@@ -240,20 +244,13 @@ async def update_signal_status(signal_id: str, update: StatusUpdate):
         conn.close()
 
 
-@app.post("/ingest")
-async def ingest(
-    signal: Signal,
-    x_api_key: str = Header(None, alias="X-API-Key")
-):
+@app.post("/ingest", dependencies=[Depends(require_api_key)])
+async def ingest(signal: Signal):
     """
     Ingest a security signal from santamon agent
 
     Authentication via X-API-Key header
     """
-    # Use constant-time comparison to prevent timing attacks
-    if not x_api_key or not secrets.compare_digest(x_api_key, API_KEY):
-        raise HTTPException(status_code=401, detail="Invalid API key")
-
     # Use connection with timeout
     conn = sqlite3.connect(DB_PATH, timeout=5.0)
     try:
@@ -306,7 +303,7 @@ async def ingest(
         conn.close()
 
 
-@app.get("/signals")
+@app.get("/signals", dependencies=[Depends(require_api_key)])
 async def list_signals(
     since: Optional[str] = Query(None, description="ISO timestamp to filter signals after"),
     severity: Optional[str] = Query(None, description="Filter by severity"),
@@ -369,7 +366,7 @@ async def list_signals(
         conn.close()
 
 
-@app.get("/stats")
+@app.get("/stats", dependencies=[Depends(require_api_key)])
 async def stats():
     """
     Get database statistics
@@ -435,7 +432,7 @@ async def health():
     return {"status": "healthy", "timestamp": datetime.utcnow().isoformat()}
 
 
-@app.get("/agents")
+@app.get("/agents", dependencies=[Depends(require_api_key)])
 async def list_agents(
     since: Optional[str] = Query(None, description="ISO timestamp to filter heartbeats after"),
     limit: int = Query(200, ge=1, le=2000, description="Maximum number of results")

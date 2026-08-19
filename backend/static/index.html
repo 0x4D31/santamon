@@ -1147,6 +1147,39 @@
             return params;
         }
 
+        // The API requires an X-API-Key header on every data endpoint. Keep the
+        // key in sessionStorage so it lives only for the duration of the tab,
+        // and prompt for it on first use.
+        const API_KEY_STORAGE = 'santamon-api-key';
+
+        function getApiKey() {
+            let key = sessionStorage.getItem(API_KEY_STORAGE);
+            if (!key) {
+                key = window.prompt('Santamon API key');
+                if (key) {
+                    sessionStorage.setItem(API_KEY_STORAGE, key);
+                }
+            }
+            return key || '';
+        }
+
+        function clearApiKey() {
+            sessionStorage.removeItem(API_KEY_STORAGE);
+        }
+
+        // fetch() wrapper that attaches the API key and clears a rejected one so
+        // the next call re-prompts instead of looping on 401.
+        async function apiFetch(url, options = {}) {
+            const headers = Object.assign({}, options.headers, {
+                'X-API-Key': getApiKey()
+            });
+            const response = await fetch(url, Object.assign({}, options, { headers }));
+            if (response.status === 401) {
+                clearApiKey();
+            }
+            return response;
+        }
+
         async function loadDashboard(showSpinner = true) {
             const container = document.getElementById('signals-container');
             const loadingBar = document.getElementById('loading-bar');
@@ -1166,11 +1199,14 @@
             try {
                 const params = buildQueryParams();
                 const [signalsResponse, statsResponse, hostsResponse] = await Promise.all([
-                    fetch(`/signals?${params.toString()}`),
-                    fetch('/stats').catch(() => null),
-                    fetch('/agents').catch(() => null)
+                    apiFetch(`/signals?${params.toString()}`),
+                    apiFetch('/stats').catch(() => null),
+                    apiFetch('/agents').catch(() => null)
                 ]);
 
+                if (signalsResponse.status === 401) {
+                    throw new Error('Invalid or missing API key - reload to re-enter it');
+                }
                 if (!signalsResponse.ok) {
                     throw new Error('Failed to load signals');
                 }
@@ -1557,15 +1593,20 @@
 
         async function updateSignalStatus(signalId, status) {
             try {
-                await fetch(`/signals/${signalId}/status`, {
+                const response = await apiFetch(`/signals/${signalId}/status`, {
                     method: 'PATCH',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ status })
                 });
+                if (!response.ok) {
+                    throw new Error(response.status === 401
+                        ? 'Invalid or missing API key'
+                        : `Server returned ${response.status}`);
+                }
                 loadDashboard(false);
             } catch (e) {
                 console.error('Failed to update status', e);
-                alert('Could not update signal status');
+                alert(`Could not update signal status: ${e.message}`);
             }
         }
 
